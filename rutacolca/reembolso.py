@@ -1,5 +1,7 @@
 """HU-RC-21 · Cálculo del reembolso por cancelación (ver specs/hu-rc-21/spec.md)."""
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
+
+CENTIMOS = Decimal("0.01")
 
 HORAS_REEMBOLSO_TOTAL = 72
 HORAS_REEMBOLSO_MEDIO = 24
@@ -17,5 +19,5 @@ def _porcentaje(horas_antes, motivo):
 
 def calcular_reembolso(monto_pagado, horas_antes, motivo):
     porcentaje = _porcentaje(horas_antes, motivo)
-    monto = Decimal(str(monto_pagado)) * porcentaje / 100
+    monto = (Decimal(str(monto_pagado)) * porcentaje / 100).quantize(CENTIMOS, rounding=ROUND_HALF_UP)
     return {"monto": monto, "porcentaje": porcentaje}
