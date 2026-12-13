@@ -1,0 +1,15 @@
+# Ejecutado el 13/12/2026 12:21 · Python 3.10.4 · Windows · commit 7373bb8
+$ python -m pytest -q tests
+15 passed in 0.05s
+
+$ python calidad/verificar.py rutacolca.reembolso
+PASA  1. Pruebas de la spec    15 passed in 0.18s
+PASA  2. Cobertura >= 90 %     92 %
+PASA  3. Estilo y errores      sin avisos
+PASA  4. Seguridad (bandit)    sin hallazgos medios o altos
+PASA  5. Complejidad <= 10     máxima 6
+PASA  6. Dependencias aprobadas solo stdlib, aprobadas o internas
+PASA  7. Regla de la política  usa politica.LIMITE_AGENTE
+
+Resultado: 7/7 compuertas
+(código de salida: 0)
