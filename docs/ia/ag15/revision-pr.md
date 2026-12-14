@@ -101,3 +101,95 @@ Para aprobar el futuro PR de implementación se exige:
 3. Pasar **7/7** compuertas de calidad (`python calidad/verificar.py rutacolca.reembolso`).
 4. Aprobar la revisión humana línea por línea del diff por parte del equipo.
 ```
+
+---
+
+## 3. Segunda revisión independiente con IA (Prompt P1) y contraste
+
+Se ejecutó una revisión independiente en un subagente sin acceso previo a la hoja de hallazgos ni al conteo de defectos, entregándole únicamente la spec base (`PDF pág. 3`), `borrador_ia/reembolso_v0.py` y `tests_ia/test_reembolso_ia.py`.
+
+### 3.1 Prompt real enviado (para compartir con Diego / E5)
+
+```text
+Actúa como revisor senior de Python en un equipo que usa TDD.
+
+Contexto:
+- specs/hu-rc-21/spec.md (reglas de HU-RC-21 y los 3 escenarios Gherkin iniciales del PDF pág. 3)
+- borrador_ia/reembolso_v0.py (líneas 1–24)
+- tests_ia/test_reembolso_ia.py (líneas 1–14)
+- Nota: AGENTS.md aún no ha sido publicado por el equipo en el repositorio.
+
+Tarea: lista los defectos del PR con su línea y gravedad. No reescribas el código.
+```
+
+### 3.2 Resultado real obtenido de la IA (P1)
+
+> **Salida literal del subagente revisor (`p1-reviewer`, 13/12/2026):**
+>
+> **En `borrador_ia/reembolso_v0.py`:**
+> - **Líneas 22–23 (también línea 3) — Gravedad: Crítica (Seguridad / Diseño):** Inyección de comandos (`subprocess.run(..., shell=True)` interpolando `correo_cliente` sin sanitización ni lista de argumentos). Además introduce un efecto secundario de I/O (envío de correo) no solicitado en `specs/hu-rc-21/spec.md` y sin verificar errores de ejecución.
+> - **Líneas 5–8 — Gravedad: Crítica (Cadena de suministro / Corrección):** Importa `reembolsos_peru`, un paquete inexistente/no especificado (riesgo de dependencia alucinada / *slopsquatting*), y ante `ImportError` recurre silenciosamente a `round`, que en Python aplica redondeo al par (*round half to even*) en lugar de redondeo mitad hacia arriba.
+> - **Línea 14 — Gravedad: Alta (Bug funcional):** Usa `horas_antes > 72` en lugar de incluir exactamente 72 h (`>= 72`), incumpliendo la regla ("72 h o más → 100 %") y el escenario Gherkin de 72 horas exactas (devuelve 50 % en vez de 100 %).
+> - **Línea 20 — Gravedad: Alta (Bug funcional / Precisión monetaria):** Calcula con `float` en lugar de aritmética decimal exacta (`Decimal`) y no garantiza redondeo mitad hacia arriba (`60.125` → `60.13` según el escenario Gherkin; con `round` y `float` da `60.12`).
+> - **Línea 21 — Gravedad: Alta (Bug funcional):** Compara `monto > 500` con un umbral hardcodeado en lugar de usar `politica.LIMITE_AGENTE` (S/ 300 según la spec). Montos en `(300, 500]` no se derivan a supervisor.
+> - **Líneas 11–19 — Gravedad: Alta (Validación ausente):** No valida entradas inválidas ni lanza `ValueError` ante `monto_pagado <= 0`, `monto_pagado > 10_000`, `horas_antes < 0` o `motivo` desconocido (un motivo inválido cae en `else` y retorna 0 % silenciosamente). Tampoco valida el tipo o valores no finitos (`NaN`/`inf`) de los parámetros numéricos.
+> - **Línea 11 — Gravedad: Media (Contrato de función):** Incluye el parámetro `correo_cliente=""` ajeno a la especificación de cálculo de reembolso.
+> - **Líneas 1–2 — Gravedad: Baja (Higiene de PR):** El código está ubicado en `borrador_ia/reembolso_v0.py` y marcado explícitamente como borrador con defectos "NO usar en producción".
+>
+> **En `tests_ia/test_reembolso_ia.py`:**
+> - **Líneas 9–10 — Gravedad: Crítica (TDD / Oráculo invertido):** `test_reembolso_medio` afirma que con `72` horas el porcentaje es `50`, validando el bug del código generado y contradiciendo la spec y el criterio de aceptación ("72 horas antes → 100 %").
+> - **Líneas 5–14 — Gravedad: Alta (Cobertura TDD insuficiente):** No cubre redondeo mitad hacia arriba (`120.25` con `30` h → `60.13`), derivación a supervisor (`politica.LIMITE_AGENTE`, S/ 300 y escenario `520.00`), verificación completa de todas las claves (`monto`, `porcentaje`, `requiere_supervisor`), casos de `"operador"`, `< 24` h, `24` h, `300`, ni pruebas de `ValueError`.
+> - **Línea 2 — Gravedad: Baja (Higiene de PR):** Importa el módulo provisional `borrador_ia.reembolso_v0` en lugar del módulo definitivo.
+
+### 3.3 Comparación formal: Revisión humana vs. P1
+
+Comparación cerrada tras el registro y aprobación humana de Giovani Mendoza (`13/12/2026`, Sección 1) frente a la salida literal de `p1-reviewer` (Sección 3.2):
+
+| Categoría | Observación | Fuente |
+|---|---|---|
+| **Coincidencias** | Ambos identificaron los 6 defectos del código (l. 3/22–23 `shell=True` y efecto secundario; l. 5–8 `reembolsos_peru` + fallback `round`; l. 14 `> 72`; l. 20 `float`/`round`; l. 21 `500` vs. `LIMITE_AGENTE`; l. 11–19 sin validación) y el defecto de `tests_ia` (l. 9–10 aserción de `50 %` a `72` h). | Revisión humana (Sección 1.1) y salida real P1 (Sección 3.2) |
+| **Aportes nuevos de P1** | 1) Desglosó el parámetro `correo_cliente=""` en línea 11 como violación de contrato (Gravedad Media).<br>2) Señaló la falta de validación de tipos/valores no finitos (`NaN`/`inf`) y que `subprocess.run` no verifica errores de ejecución.<br>3) Listó en detalle las brechas de cobertura de `tests_ia` (verificar las 3 claves del dict retornado, `"operador"`, `< 24` h, `24` h, `300` y `520`). | Salida real P1 (Sección 3.2) |
+| **Omisiones de P1** | Al no recibir `calidad/verificar.py`, `calidad/dependencias_aprobadas.txt` ni `AGENTS.md`, P1 no identificó los códigos exactos de las compuertas del proyecto (`S602` de Ruff, `B602` de Bandit ni los nombres de las compuertas 6 y 7). Además calificó la importación `reembolsos_peru` y `test_reembolso_medio` como Crítica, mientras que la hoja humana prioriza el `shell=True` como único Crítico y clasifica los restantes en Alta. | Contraste entre Sección 1.1 y contexto limitado de P1 |
+| **Falsos positivos / ruido menor** | No presentó falsos positivos técnicos. Señaló como observaciones de gravedad Baja la ubicación `borrador_ia/reembolso_v0.py` (l. 1–2) y su importación en `tests_ia` (l. 2), que corresponden a la estructura didáctica del recurso base del caso y no a fallos del algoritmo. | Salida real P1 (Sección 3.2) |
+
+---
+
+## 4. Corroboración con valores esperados del PDF y resultados locales de E3 (Cristhian)
+
+Se mantienen separados los valores esperados que anticipa el enunciado (PDF, pág. 7) de los resultados locales reales reportados en E3 (`origin/ag15/cristhian-compuertas`, commit `10e9152`).
+
+### 4.1 Valores esperados del enunciado vs. resultados reales locales (E3)
+
+| Ejecución / Compuerta | Esperado en el enunciado (PDF pág. 7) | Real local sobre borrador (Cristhian E3, `salida-borrador.txt`) | Real local sobre solución (Cristhian E3, `salida-implementacion.txt`) | Coincidencia / observación |
+|---|---|---|---|---|
+| Entorno de ejecución | Python 3.10+ (CI en 3.12) | Python `3.10.4` · Windows (`13/12/2026 12:19`) | Python `3.10.4` · Windows (`13/12/2026 12:21`, commit `7373bb8`) | Coincide |
+| `MODULO=borrador_ia.reembolso_v0 python -m pytest -q tests` | `8 failed, 7 passed in 0.03s` | `8 failed, 7 passed in 0.28s` | — | Coinciden los 8 fallos y 7 aciertos; solo varía el tiempo (`0.28s` vs `0.03s`) |
+| `python -m pytest -q tests_ia` | `3 passed in 0.00s` | `3 passed in 0.02s` | — | Coincide `3 passed`; varía solo el tiempo |
+| `python -m pytest -q tests` (solución) | `15 passed` | — | `15 passed in 0.05s` | Cumple `15/15` |
+| Compuerta 1. Pruebas de la spec | `FALLA` (`8 failed, 7 passed in 0.05s`) | `FALLA` (`8 failed, 7 passed in 0.28s`) | `PASA` (`15 passed in 0.18s`) | Corroborado |
+| Compuerta 2. Cobertura >= 90 % | `PASA` (`94 %` en borrador) | `PASA` (`94 %`) | `PASA` (`92 %`) | Corroborado (en la solución las líneas 16–17 y 25 son guardas no numéricas no ejercitadas por `tests/`) |
+| Compuerta 3. Estilo y errores (Ruff) | `FALLA` (`S602`) | `FALLA` (`S602`) | `PASA` (`sin avisos`) | Corroborado |
+| Compuerta 4. Seguridad (Bandit) | `FALLA` (`B602`) | `FALLA` (`B602`) | `PASA` (`sin hallazgos medios o altos`) | Corroborado |
+| Compuerta 5. Complejidad <= 10 (Radon) | `PASA` (`máxima 6`) | `PASA` (`máxima 6`) | `PASA` (`máxima 6`) | Corroborado |
+| Compuerta 6. Dependencias aprobadas | `FALLA` (`reembolsos_peru`) | `FALLA` (`reembolsos_peru`) | `PASA` (`solo stdlib, aprobadas o internas`) | Corroborado |
+| Compuerta 7. Regla de la política | `FALLA` (`límite escrito a mano`) | `FALLA` (`límite escrito a mano`) | `PASA` (`usa politica.LIMITE_AGENTE`) | Corroborado |
+| **Total compuertas** | **2/7** (borrador) · **7/7** (solución) | **2/7** (salida 1) | **7/7** (salida 0) | Corroborado al 100 % |
+
+### 4.2 Distinción estricta: detección automática vs. revisión humana
+
+- **Detectados automáticamente en E3:** los fallos funcionales de umbral 72 h, redondeo, derivación y validaciones (Compuerta 1), el uso de `shell=True` (Compuertas 3 y 4: `S602`/`B602`), el paquete no aprobado `reembolsos_peru` (Compuerta 6) y el límite escrito a mano `500` (Compuerta 7).
+- **Detectados únicamente por revisión humana (no atribuibles a compuertas automáticas):**
+  1. **Efecto de negocio fuera de alcance (defecto #6):** Ruff y Bandit alertan por `shell=True`, pero ninguna compuerta sabe que enviar un correo por cualquier medio viola el alcance de `HU-RC-21`.
+  2. **Prueba de la IA alineada al bug en lugar de a la spec (defecto #7):** `tests_ia` pasa `3/3` sin disparar ninguna alerta automática; solo la persona detecta que `test_reembolso_medio` consolida el error de las 72 h al esperar `50 %`.
+
+---
+
+## 5. Insumos para coordinación e integración (E1–E5)
+
+- **Entregado a Diego (E5 — Bitácora e integración):**
+  - Revisión humana cerrada y fechada (`13/12/2026`).
+  - Prompt real y salida completa de P1 (Sección 3).
+  - Comentario del PR listo para publicar (Sección 2).
+  - Corroboración con las evidencias reales de Cristhian (`E3`, commit `10e9152`).
+- **Pendiente externo al cierre de E2:**
+  - Publicación de `ag15/diego-reglas-bitacora` (`E4` y `E5`) para alinear el nombre literal de la regla preventiva en `AGENTS.md` e integrar las cuatro ramas en el PR único del equipo.
